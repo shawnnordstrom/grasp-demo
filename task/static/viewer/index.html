@@ -55,6 +55,8 @@ const API = _q.has('api') ? _q.get('api').replace(/\/+$/, '')
 const SIM_URL = API + '/simulate';
 const SIM_FLOOR = /^(ridges|bumpy)$/.test(_q.get('floor') || '') ? '/' + _q.get('floor') : '';
 const SIM_CHUNK_URL = API + SIM_FLOOR + '/simulate_chunk';
+fetch(API + '/healthz',
+      { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
 const SIM_TOKEN = '2ipvFHPifLffuihBhY7KQIU5dK-7ixfe';
 </script>
 
