@@ -479,12 +479,11 @@ async function runChunked(t0, token) {
         const jlen = dv.getUint32(0, true);
         const bmeta = JSON.parse(dec.decode(payload.subarray(4, 4 + jlen)));
         const floats = new Float32Array(payload.buffer, payload.byteOffset + 4 + jlen, bmeta.n * nVerts * 3);
-        const first = src.n === 0;
         buf.set(floats, bmeta.first * nVerts * 3);
         src.phases.length = bmeta.first; src.probes.length = bmeta.first;
         for (let i = 0; i < bmeta.n; i++) { src.phases.push(bmeta.phases[i]); src.probes.push(bmeta.probes[i]); }
         src.n = bmeta.first + bmeta.n;
-        if (first) { setFrame(0); playing = true; }
+        if (!src.started && src.n >= 2 * CHUNK_FRAMES) { src.started = true; setFrame(0); playing = true; }
       } else if (kind === 2) {
         tail = JSON.parse(dec.decode(payload));
         finished = !!tail.done;
@@ -493,6 +492,7 @@ async function runChunked(t0, token) {
           if (tail.outcome) window.lastOutcome = tail.outcome;
           window.lastLogged = tail.logged || null;
           src.streaming = false; src.pace = 1;
+          if (!src.started) { src.started = true; setFrame(0); playing = true; }
           src.n = tail.n_frames;
           if (!tail.finite) ui.status.textContent = 'Simulation error.';
         }
