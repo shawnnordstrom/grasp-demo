@@ -84,7 +84,11 @@ const SHOW_GRIP = q.get('showgrip') === '1';
 const CONTACT = q.get('terms') === 'contact';   // label the clicks "contact points" instead of "fingers"
 const TERM = CONTACT ? 'contact point' : 'finger', TERMS = CONTACT ? 'contact points' : 'fingers';
 const UNLOCK_S = parseFloat(q.get('unlock') ?? '4');   // watch: seconds of simulation before the answer unlocks
-let ATTEMPT = parseInt(q.get('attempt0') || '0', 10), tPlaceStart = null, tFirstClick = null;
+let ATTEMPT = parseInt(q.get('attempt0') || '0', 10), tPlaceStart = null, tFirstClick = null, clickLog = [], placeMs = null;
+function logClick(event, p) {
+  clickLog.push({ event, t_ms: tPlaceStart === null ? null : Math.round(performance.now() - tPlaceStart), n_after: picked.length,
+                  point: p ? p.point : null, ijk: p ? p.ijk : null, camera: camera.position.toArray().map(v => +v.toFixed(4)) });
+}
 const post = msg => parent !== window && parent.postMessage(Object.assign({ trial: TRIAL, run: RUN }, msg), '*');
 if (KIND === 'watch') document.body.classList.add('watch');
 
@@ -318,7 +322,7 @@ function setFrame(i, t) {
     playing = false;
     zone.visible = true;
     setPhase('place', `Click the object to place ${TERMS}, then press GO.`);
-    tPlaceStart = performance.now(); tFirstClick = null;
+    tPlaceStart = performance.now(); tFirstClick = null; clickLog = [];
     refreshProbes();
     post({ type: 'ready_to_place' });
   }
@@ -334,7 +338,7 @@ function finishResult() {
   if (f) { ui.fb.textContent = f[0]; ui.fb.style.color = f[1]; ui.fb.style.display = 'block'; }
   post({ type: 'grasp_done', outcome: window.lastOutcome || null, in_target: inTarget, logged: window.lastLogged || null,
          n_fingers: picked.length, clicks: picked.map(p => p.point), probes: picked.map(p => p.ijk),
-         grip: +ui.grip.value });
+         grip: +ui.grip.value, place_ms: placeMs, click_log: clickLog });
 }
 
 function updateMarkers() {
@@ -400,15 +404,18 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (tFirstClick === null) tFirstClick = performance.now();
   picked.push({ vertex: best, ijk: [nodeIJK[best*3], nodeIJK[best*3+1], nodeIJK[best*3+2]],
                 point: [+hit.point.x.toFixed(5), +hit.point.y.toFixed(5), +hit.point.z.toFixed(5)] });
+  logClick('place', picked[picked.length - 1]);
   refreshProbes(); updateMarkers();
 });
-ui.undo.onclick = () => { if (phase === 'place') { picked.pop(); refreshProbes(); updateMarkers(); } };
+ui.undo.onclick = () => { if (phase === 'place' && picked.length) { const p = picked.pop(); logClick('undo', p); refreshProbes(); updateMarkers(); } };
 
 // ---------------------------------------------------------------- server call (one try)
 async function runManeuver() {
   if (phase !== 'place' || !picked.length) return;
   setPhase('sim', 'Starting...');
   const t0 = performance.now();
+  placeMs = tPlaceStart === null ? null : Math.round(t0 - tPlaceStart);
+  logClick('go', null);
   const token = ++runToken;
   post({ type: 'go' });
   try {
@@ -421,7 +428,8 @@ async function runManeuver() {
     setPhase('place', `Connection problem (${e.message}). Press GO to try again.`);
     refreshProbes(); updateMarkers();
     post({ type: 'sim_error', error: String(e.message || e), n_fingers: picked.length,
-           clicks: picked.map(p => p.point), probes: picked.map(p => p.ijk), grip: +ui.grip.value });
+           clicks: picked.map(p => p.point), probes: picked.map(p => p.ijk), grip: +ui.grip.value,
+           place_ms: placeMs, click_log: clickLog });
   }
 }
 
