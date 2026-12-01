@@ -113,6 +113,15 @@ function loadFrame(frame, src, fn) {
 
 // warm the HTTP cache for the next screen; the body must be read, or Chrome holds the cache
 // entry and the viewer's own fetch of the same file waits on it forever
+function floorOf(run) { return (/_(ridges|bumpy)$/.exec(String(run)) || [0, "flat"])[1]; }
+var woken = {};
+function wakeSim(floor) {
+    if (TASK === "watch" || woken[floor] && Date.now() - woken[floor] < 120000) return;
+    woken[floor] = Date.now();
+    var api = SIM_API !== null ? SIM_API : "https://0fh9f5n0mc.execute-api.us-east-2.amazonaws.com";
+    fetch(api + (floor === "flat" ? "" : "/" + floor) + "/simulate_chunk", { method: "POST", body: "{}" }).catch(function() {});
+}
+
 function prefetch(runs) {
     runs.forEach(function(r) {
         fetch("static/data/" + r + ".json").then(function(res) { return res.json(); })
@@ -219,6 +228,7 @@ var InstructionRunner = function(onDone) {
     var i = -1;   // -1 = the instructions.html splash
 
     var step = function() {
+        wakeSim("flat");
         if (i < 0) {
             psiTurk.showPage(INSTRUCT_DIR + "/instructions.html");
         } else if (i < INSTRUCT_SEQ.length) {
@@ -282,7 +292,7 @@ var GraspScreen = function(opts, onDone) {
         next.prop("disabled", true);
         setPrompt("Watch the object settle&hellip;");
         loadFrame(frame, viewerURL({ kind: "grasp", run: opts.run, trial: opts.trialId, page: PAGE_ID,
-                                     floor: (/_(ridges|bumpy)$/.exec(opts.run) || [0, "flat"])[1],
+                                     floor: floorOf(opts.run),
                                      feedback: opts.practice ? "simple" : (Q.get("feedback") === "1" ? "full" : "none"),
                                      attempt0: tries }),
             function(m) {
@@ -467,6 +477,7 @@ var Experiment = function(triallist, onDone) {
                      repetition: triallist.slice(0, cIdx + 1).filter(function(x) { return JSON.stringify(x) === JSON.stringify(item); }).length };
         var nextRun = triallist[cIdx + 1];
         if (nextRun) prefetch(TASK === "grasp" ? [nextRun] : [STIM_PREFIX + nextRun.cell]);
+        if (TASK === "grasp") { wakeSim(floorOf(item)); if (nextRun) wakeSim(floorOf(nextRun)); }
 
         if (TASK === "grasp") {
             GraspScreen({ run: item, trialId: TASK + "-" + (cIdx + 1) + "-" + item, progress: progress },
