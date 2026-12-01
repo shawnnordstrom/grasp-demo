@@ -61,7 +61,7 @@ var QUIZ_ANSWERS = {
     watch: { trueFalse1: "c", trueFalse2: "b" },
 }[TASK];
 var CONSENT_PAGE = TASK === "watch" ? "consent_watch.html" : "consent.html";
-var FULLSCREEN_PAGE = TASK === "watch" ? "instructions_watch/fullscreen.html" : null;
+var FULLSCREEN_PAGE = TASK === "judge" ? null : "instructions_watch/fullscreen.html";
 
 // all pages to be loaded
 // grasp and watch: their own page before practice and their own "ready" page
@@ -274,7 +274,7 @@ var GraspScreen = function(opts, onDone) {
     $("#" + PROGRESS).html(opts.progress);
     var frame = document.getElementById(TRIALFRAME);
     var next = $("#" + NEXTBUTTON).prop("disabled", true);
-    var tries = 0, last = null, t0 = Date.now();
+    var tries = 0, last = null, t0 = Date.now(), exits0 = fullscreenExits, hidden0 = hiddenMs, simErrors = 0;
 
     function setPrompt(text) { $("#" + TRIAL_INST).html(text); }
 
@@ -282,6 +282,7 @@ var GraspScreen = function(opts, onDone) {
         next.prop("disabled", true);
         setPrompt("Watch the object settle&hellip;");
         loadFrame(frame, viewerURL({ kind: "grasp", run: opts.run, trial: opts.trialId, page: PAGE_ID,
+                                     floor: (/_(ridges|bumpy)$/.exec(opts.run) || [0, "flat"])[1],
                                      feedback: opts.practice ? "simple" : (Q.get("feedback") === "1" ? "full" : "none"),
                                      attempt0: tries }),
             function(m) {
@@ -289,7 +290,16 @@ var GraspScreen = function(opts, onDone) {
                 case "ready_to_place": setPrompt("Click the object to place your " + (CONTACT_TERMS ? "contact points" : "fingers")
                                                  + ", then press GO."); break;
                 case "go":             setPrompt("Watch what happens&hellip;"); break;
-                case "sim_error":      setPrompt("Connection problem. Press GO to try again."); break;
+                case "sim_error":
+                    simErrors += 1;
+                    if (simErrors >= 2) {
+                        last = $.extend({}, m, { error: "sim_unreachable" });
+                        next.prop("disabled", false);
+                        setPrompt("We could not reach the server. Press GO to try again, or Next to continue.");
+                    } else {
+                        setPrompt("Connection problem. Press GO to try again.");
+                    }
+                    break;
                 case "error":
                     last = { error: "could not load" };
                     setPrompt("This object could not load. Press Next to continue.");
@@ -315,6 +325,7 @@ var GraspScreen = function(opts, onDone) {
             run: opts.run, tries: tries, screen_ms: Date.now() - t0,
             n_fingers: m.n_fingers, probes_ijk: m.probes, clicks: m.clicks, grip: m.grip,
             outcome: m.outcome || null, in_target: m.in_target, logged: m.logged || null, error: m.error,
+            fullscreen_exits: fullscreenExits - exits0, tab_hidden_ms: hiddenMs - hidden0, sim_errors: simErrors,
         });
     });
     mount();
@@ -551,6 +562,11 @@ $(window).load(function() {
         .done(function(list) {
             var trials = list.condition;
             var n = parseInt(Q.get("n") || "0", 10);
+            var group = Q.get("group");
+            if (TASK === "grasp" && (group === "ridges" || group === "bumpy")) {
+                var unevenFirst = CONDITION % 2 === 1;
+                trials = trials.map(function(r, i) { return ((i >= 12) !== unevenFirst) ? r + "_" + group : r; });
+            }
             if (n > 0) trials = trials.slice(0, n);
             Consent(function() { Fullscreen(function() { InstructionRunner(function() { Practice(list.practice, function() {
                 Experiment(trials, function() { PostQuestionnaire(Finish); });

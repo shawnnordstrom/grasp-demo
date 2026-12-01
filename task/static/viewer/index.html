@@ -22,8 +22,8 @@
   #go:hover:not([disabled]) { background: rgba(59,227,139,.11); }
   #fb { position: fixed; left: 0; right: 0; bottom: 18%; text-align: center; font-size: 26px;
     font-weight: 600; display: none; }
-  #griplabel { position: fixed; left: 14px; bottom: 6.6%; font-size: 15px; color: #3BE38B; }
-  #gripwrap { position: fixed; left: 15%; right: 15%; bottom: 4.2%; height: 22px; }
+  #griplabel { position: fixed; left: 14px; bottom: 6.6%; font-size: 15px; color: #3BE38B; display: none; }
+  #gripwrap { position: fixed; left: 15%; right: 15%; bottom: 4.2%; height: 22px; display: none; }
   #griptrack { position: absolute; inset: 9px 0 auto 0; height: 4px; background: #444; border-radius: 2px; }
   #gripfill { position: absolute; inset: 9px auto auto 0; height: 4px; background: #3BE38B; border-radius: 2px; }
   #griphandle { position: absolute; top: 3px; width: 15px; height: 15px; margin-left: -7px;
@@ -53,7 +53,8 @@ const _q = new URLSearchParams(location.search);
 const API = _q.has('api') ? _q.get('api').replace(/\/+$/, '')
                           : 'https://0fh9f5n0mc.execute-api.us-east-2.amazonaws.com';
 const SIM_URL = API + '/simulate';
-const SIM_CHUNK_URL = API + '/simulate_chunk';
+const SIM_FLOOR = /^(ridges|bumpy)$/.test(_q.get('floor') || '') ? '/' + _q.get('floor') : '';
+const SIM_CHUNK_URL = API + SIM_FLOOR + '/simulate_chunk';
 const SIM_TOKEN = '2ipvFHPifLffuihBhY7KQIU5dK-7ixfe';
 </script>
 
@@ -131,10 +132,11 @@ const other = KIND === 'grasp' ? meta.target_xy : centroidXY(0);
 if (other) { cx = (cx + other[0]) / 2; cy = (cy + other[1]) / 2; }
 if (q.has('aim')) [cx, cy] = q.get('aim').split(',').map(Number);
 const dist = (KIND === 'watch' ? 0.55 : 0.62) * cfg.camera_distance * parseFloat(q.get('zoom') ?? '1');
+const targetZ = KIND === 'grasp' ? parseFloat(q.get('tz') ?? '0.15') : cfg.camera_target_z;
 camera.position.set(cx + dist * Math.cos(el_) * Math.sin(az), cy - dist * Math.cos(el_) * Math.cos(az),
-                    cfg.camera_target_z + dist * Math.sin(el_));
+                    targetZ + dist * Math.sin(el_));
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(cx, cy, cfg.camera_target_z);
+controls.target.set(cx, cy, targetZ);
 controls.enableDamping = true; controls.dampingFactor = 0.08;
 controls.enabled = KIND === 'grasp';
 controls.enablePan = false;                       // rotate and zoom only; panning loses the object
@@ -174,14 +176,25 @@ function shadeFloor() {
 }
 
 // landing zone (grasp only)
+const zone = new THREE.Group();
+zone.visible = false;
+scene.add(zone);
 if (KIND === 'grasp') {
-  const tc = new Float32Array(meta.target_corners);
+  const g = meta.target_grid ? meta.target_grid_n : 2;
+  const tc = meta.target_grid ? new Float32Array(meta.target_grid)
+           : new Float32Array([0, 3, 1, 2].flatMap(i => meta.target_corners.slice(i*3, i*3 + 3)));
   const zoneGeo = new THREE.BufferGeometry();
   zoneGeo.setAttribute('position', new THREE.BufferAttribute(tc, 3));
-  zoneGeo.setIndex([0,1,2, 0,2,3]);
-  scene.add(new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ color: cfg.target_fill_color, side: THREE.DoubleSide })));
-  const loopPts = [0,1,2,3,0].map(i => new THREE.Vector3(tc[i*3], tc[i*3+1], tc[i*3+2]));
-  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(loopPts), new THREE.LineBasicMaterial({ color: cfg.target_edge_color })));
+  const zoneIdx = [], rim = [];
+  for (let i = 0; i < g - 1; i++) for (let j = 0; j < g - 1; j++) { const a = i*g + j; zoneIdx.push(a, a + g, a + g + 1, a, a + g + 1, a + 1); }
+  zoneGeo.setIndex(zoneIdx);
+  zone.add(new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ color: cfg.target_fill_color, side: THREE.DoubleSide })));
+  for (let i = 0; i < g; i++) rim.push(i*g);
+  for (let j = 1; j < g; j++) rim.push((g - 1)*g + j);
+  for (let i = g - 2; i >= 0; i--) rim.push(i*g + g - 1);
+  for (let j = g - 2; j >= 0; j--) rim.push(j);
+  const loopPts = rim.map(i => new THREE.Vector3(tc[i*3], tc[i*3+1], tc[i*3+2]));
+  zone.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(loopPts), new THREE.LineBasicMaterial({ color: cfg.target_edge_color })));
 }
 
 // blob
@@ -253,7 +266,7 @@ function setPhase(p, msg) {
   ui.go.style.display = (p === 'place' || p === 'settle') ? '' : 'none';
   ui.undo.style.display = (p === 'place' && picked.length) ? 'block' : 'none';
   if (p !== 'place') ui.probes.textContent = '';
-  const gripVis = (SHOW_GRIP && (p === 'place' || p === 'settle')) ? '' : 'none';
+  const gripVis = (SHOW_GRIP && (p === 'place' || p === 'settle')) ? 'block' : 'none';
   ui.griplabel.style.display = gripVis; $('gripwrap').style.display = gripVis;
 }
 
@@ -303,6 +316,7 @@ function setFrame(i, t) {
   }
   if (KIND === 'grasp' && phase === 'settle' && frame >= src.n - 1) {
     playing = false;
+    zone.visible = true;
     setPhase('place', `Click the object to place ${TERMS}, then press GO.`);
     tPlaceStart = performance.now(); tFirstClick = null;
     refreshProbes();
@@ -374,7 +388,9 @@ renderer.domElement.addEventListener('pointerup', e => {
   ndc.x = (e.clientX/innerWidth)*2 - 1; ndc.y = -(e.clientY/innerHeight)*2 + 1;
   ray.setFromCamera(ndc, camera);
   const hit = ray.intersectObject(mesh)[0];
-  if (!hit || hit.face.normal.z < -0.5) return;
+  if (!hit) return;
+  const clear = meta.vert_clear ? Math.min(meta.vert_clear[hit.face.a], meta.vert_clear[hit.face.b], meta.vert_clear[hit.face.c]) : 0;
+  if (hit.face.normal.z < -0.5 && clear < 0.06) return;
   let best = hit.face.a, bestD = Infinity;
   for (const v of [hit.face.a, hit.face.b, hit.face.c]) {
     const d = (positions[v*3]-hit.point.x)**2 + (positions[v*3+1]-hit.point.y)**2 + (positions[v*3+2]-hit.point.z)**2;
@@ -398,13 +414,19 @@ async function runManeuver() {
   try {
     await runChunked(t0, token);
   } catch (e) {
+    if (token !== runToken) return;
+    src = { raw: settleRaw, n: meta.n_frames, probes: null, phases: null };
+    playing = false; acc = 0;
+    setFrame(src.n - 1);
     setPhase('place', `Connection problem (${e.message}). Press GO to try again.`);
-    refreshProbes();
-    post({ type: 'sim_error', error: String(e.message || e) });
+    refreshProbes(); updateMarkers();
+    post({ type: 'sim_error', error: String(e.message || e), n_fingers: picked.length,
+           clicks: picked.map(p => p.point), probes: picked.map(p => p.ijk), grip: +ui.grip.value });
   }
 }
 
 const CHUNK_FRAMES = 60, CHUNK_PACE = 0.72;
+const SIM_TRIES = 3, SIM_TIMEOUT_MS = 28000, SIM_STALL_MS = 20000;
 async function runChunked(t0, token) {
   const dec = new TextDecoder();
   let state = null, head = null, buf = null, finished = false;
@@ -419,12 +441,21 @@ async function runChunked(t0, token) {
         timing: { place_ms: tPlaceStart === null ? null : Math.round(t0 - tPlaceStart),
                   first_click_ms: (tPlaceStart === null || tFirstClick === null) ? null : Math.round(tFirstClick - tPlaceStart) } });
     }
-    const res = await fetch(SIM_CHUNK_URL, { method: 'POST', body: JSON.stringify(body) });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    for (let tries = 1; ; tries++) {
+    const stop = new AbortController();
+    let timer = setTimeout(() => stop.abort(), SIM_TIMEOUT_MS), tail = null;
+    try {
+    const res = await fetch(SIM_CHUNK_URL, { method: 'POST', body: JSON.stringify(body), signal: stop.signal });
+    if (!res.ok) {
+      const err = new Error((await res.json().catch(() => ({}))).error || res.statusText || ('error ' + res.status));
+      err.fatal = res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408;
+      throw err;
+    }
     const reader = res.body.getReader();
     for await (const { kind, payload } of readChunks(reader)) {
-      if (token !== runToken) { await reader.cancel(); return; }
-      if (kind === 3) throw new Error(JSON.parse(dec.decode(payload)).error);
+      clearTimeout(timer); timer = setTimeout(() => stop.abort(), SIM_STALL_MS);
+      if (token !== runToken) { clearTimeout(timer); await reader.cancel(); return; }
+      if (kind === 3) { const err = new Error(JSON.parse(dec.decode(payload)).error); err.fatal = true; throw err; }
       if (kind === 0) {
         if (!head) {
           head = JSON.parse(dec.decode(payload));
@@ -440,11 +471,12 @@ async function runChunked(t0, token) {
         const floats = new Float32Array(payload.buffer, payload.byteOffset + 4 + jlen, bmeta.n * nVerts * 3);
         const first = src.n === 0;
         buf.set(floats, bmeta.first * nVerts * 3);
+        src.phases.length = bmeta.first; src.probes.length = bmeta.first;
         for (let i = 0; i < bmeta.n; i++) { src.phases.push(bmeta.phases[i]); src.probes.push(bmeta.probes[i]); }
         src.n = bmeta.first + bmeta.n;
         if (first) { setFrame(0); playing = true; }
       } else if (kind === 2) {
-        const tail = JSON.parse(dec.decode(payload));
+        tail = JSON.parse(dec.decode(payload));
         finished = !!tail.done;
         state = tail.state || null;
         if (finished) {
@@ -456,7 +488,18 @@ async function runChunked(t0, token) {
         }
       }
     }
-    if (!head) throw new Error('stream ended before any data');
+    clearTimeout(timer);
+    if (!head || !tail) throw new Error('connection ended early');
+    break;
+    } catch (e) {
+      clearTimeout(timer);
+      if (token !== runToken) return;
+      if (e.name === 'AbortError') e = new Error('timed out');
+      if (e.fatal || tries >= SIM_TRIES) throw e;
+      if (phase === 'sim') ui.status.textContent = 'Reconnecting...';
+      await new Promise(r => setTimeout(r, 1500 * tries));
+    }
+    }
   }
 }
 
