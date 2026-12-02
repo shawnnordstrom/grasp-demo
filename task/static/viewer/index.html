@@ -403,7 +403,9 @@ renderer.domElement.addEventListener('pointerup', e => {
   ray.setFromCamera(ndc, camera);
   const hit = ray.intersectObject(mesh)[0];
   if (!hit) return;
-  const clear = meta.vert_clear ? Math.min(meta.vert_clear[hit.face.a], meta.vert_clear[hit.face.b], meta.vert_clear[hit.face.c]) : 0;
+  const zr = (meta.n_frames - 1) * nVerts * 3 + 2;
+  const clear = meta.vert_clear ? Math.min(meta.vert_clear[hit.face.a], meta.vert_clear[hit.face.b], meta.vert_clear[hit.face.c])
+              : Math.min(settleRaw[zr + hit.face.a*3], settleRaw[zr + hit.face.b*3], settleRaw[zr + hit.face.c*3]);
   if (hit.face.normal.z < -0.5 && clear < 0.06) {
     logClick('blocked', { point: [+hit.point.x.toFixed(5), +hit.point.y.toFixed(5), +hit.point.z.toFixed(5)], ijk: null });
     warn(true);
