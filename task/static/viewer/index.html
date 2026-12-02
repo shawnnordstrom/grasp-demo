@@ -14,6 +14,7 @@
   #probes  { position: fixed; left: 14px; top: 34px; font-size: 15px; color: #66CCFF; }
   #undo { position: fixed; left: 14px; top: 60px; display: none; background: none; color: #888;
     border: 1px solid #444; border-radius: 3px; padding: 2px 8px; font: inherit; cursor: pointer; }
+  #warn { position: fixed; left: 14px; top: 90px; font-size: 15px; color: #FF6B6B; display: none; }
   #go { position: fixed; right: 16px; top: 12px; width: 92px; height: 46px;
     border: 2px solid #3BE38B; border-radius: 3px; background: transparent;
     color: #3BE38B; font-size: 25px; font-weight: 600; letter-spacing: .06em;
@@ -39,6 +40,7 @@
 <div id="status">loading…</div>
 <div id="probes"></div>
 <button id="undo">undo finger</button>
+<div id="warn"></div>
 <button id="go" disabled>GO</button>
 <div id="fb"></div>
 <div id="griplabel">Grip: 50%</div>
@@ -255,7 +257,10 @@ function relax(arr, iters, lambda, mu) {
 // ---------------------------------------------------------------- state
 const $ = id => document.getElementById(id);
 const ui = { status: $('status'), probes: $('probes'), go: $('go'), grip: $('grip'), undo: $('undo'),
-  griplabel: $('griplabel'), gripfill: $('gripfill'), griphandle: $('griphandle'), fb: $('fb') };
+  griplabel: $('griplabel'), gripfill: $('gripfill'), griphandle: $('griphandle'), fb: $('fb'), warn: $('warn') };
+ui.warn.textContent = `Not enough room to place a ${TERM} there. Try another spot.`;
+let warnTimer = null;
+function warn(on) { clearTimeout(warnTimer); ui.warn.style.display = on ? 'block' : 'none'; if (on) warnTimer = setTimeout(() => warn(false), 2500); }
 ui.grip.value = String(GRIP);
 ui.undo.textContent = `undo ${TERM}`;
 const SPEED = cfg.default_speed;
@@ -399,7 +404,11 @@ renderer.domElement.addEventListener('pointerup', e => {
   const hit = ray.intersectObject(mesh)[0];
   if (!hit) return;
   const clear = meta.vert_clear ? Math.min(meta.vert_clear[hit.face.a], meta.vert_clear[hit.face.b], meta.vert_clear[hit.face.c]) : 0;
-  if (hit.face.normal.z < -0.5 && clear < 0.06) return;
+  if (hit.face.normal.z < -0.5 && clear < 0.06) {
+    logClick('blocked', { point: [+hit.point.x.toFixed(5), +hit.point.y.toFixed(5), +hit.point.z.toFixed(5)], ijk: null });
+    warn(true);
+    return;
+  }
   let best = hit.face.a, bestD = Infinity;
   for (const v of [hit.face.a, hit.face.b, hit.face.c]) {
     const d = (positions[v*3]-hit.point.x)**2 + (positions[v*3+1]-hit.point.y)**2 + (positions[v*3+2]-hit.point.z)**2;
@@ -410,6 +419,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   picked.push({ vertex: best, ijk: [nodeIJK[best*3], nodeIJK[best*3+1], nodeIJK[best*3+2]],
                 point: [+hit.point.x.toFixed(5), +hit.point.y.toFixed(5), +hit.point.z.toFixed(5)] });
   logClick('place', picked[picked.length - 1]);
+  warn(false);
   refreshProbes(); updateMarkers();
 });
 ui.undo.onclick = () => { if (phase === 'place' && picked.length) { const p = picked.pop(); logClick('undo', p); refreshProbes(); updateMarkers(); } };
@@ -418,6 +428,7 @@ ui.undo.onclick = () => { if (phase === 'place' && picked.length) { const p = pi
 async function runManeuver() {
   if (phase !== 'place' || !picked.length) return;
   setPhase('sim', 'Starting...');
+  warn(false);
   const t0 = performance.now();
   placeMs = tPlaceStart === null ? null : Math.round(t0 - tPlaceStart);
   logClick('go', null);
