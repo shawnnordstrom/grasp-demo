@@ -335,6 +335,7 @@ var GraspScreen = function(opts, onDone) {
             run: opts.run, tries: tries, screen_ms: Date.now() - t0,
             n_fingers: m.n_fingers, probes_ijk: m.probes, clicks: m.clicks, grip: m.grip,
             place_ms: m.place_ms, click_log: m.click_log,
+            wait_ms: m.wait_ms, n_stalls: m.n_stalls, stall_ms: m.stall_ms, piece_ms: m.piece_ms,
             outcome: m.outcome || null, in_target: m.in_target, logged: m.logged || null, error: m.error,
             fullscreen_exits: fullscreenExits - exits0, tab_hidden_ms: hiddenMs - hidden0, sim_errors: simErrors,
         });

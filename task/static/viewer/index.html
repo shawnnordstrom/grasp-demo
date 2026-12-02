@@ -87,6 +87,7 @@ const CONTACT = q.get('terms') === 'contact';   // label the clicks "contact poi
 const TERM = CONTACT ? 'contact point' : 'finger', TERMS = CONTACT ? 'contact points' : 'fingers';
 const UNLOCK_S = parseFloat(q.get('unlock') ?? '4');   // watch: seconds of simulation before the answer unlocks
 let ATTEMPT = parseInt(q.get('attempt0') || '0', 10), tPlaceStart = null, tFirstClick = null, clickLog = [], placeMs = null;
+let goAt = null, waitMs = null, stallAt = null, stallMs = 0, nStalls = 0, pieceMs = [];
 function logClick(event, p) {
   clickLog.push({ event, t_ms: tPlaceStart === null ? null : Math.round(performance.now() - tPlaceStart), n_after: picked.length,
                   point: p ? p.point : null, ijk: p ? p.ijk : null, camera: camera.position.toArray().map(v => +v.toFixed(4)) });
@@ -334,13 +335,15 @@ function finishResult() {
   if (phase !== 'result') return;
   phase = 'done';
   playing = false;
+  if (stallAt !== null) { stallMs += performance.now() - stallAt; stallAt = null; }
   ui.status.textContent = 'Done.';
   const inTarget = centreInTarget();
   const f = outcomeFeedback(window.lastOutcome, inTarget);
   if (f) { ui.fb.textContent = f[0]; ui.fb.style.color = f[1]; ui.fb.style.display = 'block'; }
   post({ type: 'grasp_done', outcome: window.lastOutcome || null, in_target: inTarget, logged: window.lastLogged || null,
          n_fingers: picked.length, clicks: picked.map(p => p.point), probes: picked.map(p => p.ijk),
-         grip: +ui.grip.value, place_ms: placeMs, click_log: clickLog });
+         grip: +ui.grip.value, place_ms: placeMs, click_log: clickLog,
+         wait_ms: waitMs, n_stalls: nStalls, stall_ms: Math.round(stallMs), piece_ms: pieceMs });
 }
 
 function updateMarkers() {
@@ -440,6 +443,7 @@ const SIM_TRIES = 3, SIM_TIMEOUT_MS = 28000, SIM_STALL_MS = 20000;
 async function runChunked(t0, token) {
   const dec = new TextDecoder();
   let state = null, head = null, buf = null, finished = false;
+  goAt = t0; waitMs = null; stallAt = null; stallMs = 0; nStalls = 0; pieceMs = [];
   while (!finished) {
     const body = { run: RUN, grip: +ui.grip.value, chunk_frames: CHUNK_FRAMES, token: SIM_TOKEN };
     if (state) body.state = state;
@@ -483,7 +487,8 @@ async function runChunked(t0, token) {
         src.phases.length = bmeta.first; src.probes.length = bmeta.first;
         for (let i = 0; i < bmeta.n; i++) { src.phases.push(bmeta.phases[i]); src.probes.push(bmeta.probes[i]); }
         src.n = bmeta.first + bmeta.n;
-        if (!src.started && src.n >= 2 * CHUNK_FRAMES) { src.started = true; setFrame(0); playing = true; }
+        pieceMs.push(Math.round(performance.now() - goAt));
+        if (!src.started && src.n >= 2 * CHUNK_FRAMES) { src.started = true; setFrame(0); playing = true; waitMs = Math.round(performance.now() - goAt); }
       } else if (kind === 2) {
         tail = JSON.parse(dec.decode(payload));
         finished = !!tail.done;
@@ -492,7 +497,7 @@ async function runChunked(t0, token) {
           if (tail.outcome) window.lastOutcome = tail.outcome;
           window.lastLogged = tail.logged || null;
           src.streaming = false; src.pace = 1;
-          if (!src.started) { src.started = true; setFrame(0); playing = true; }
+          if (!src.started) { src.started = true; setFrame(0); playing = true; waitMs = Math.round(performance.now() - goAt); }
           src.n = tail.n_frames;
           if (!tail.finite) ui.status.textContent = 'Simulation error.';
         }
@@ -553,7 +558,7 @@ renderer.setAnimationLoop(() => {
     while (acc >= meta.frame_dt) {
       acc -= meta.frame_dt;
       if (frame + 1 >= src.n) {
-        if (src.streaming) { acc = 0; break; }
+        if (src.streaming) { acc = 0; if (stallAt === null) { stallAt = now; nStalls += 1; } break; }
         if (KIND === 'watch') {
           if (!unlockSent) { unlockSent = true; post({ type: 'unlock' }); }
           post({ type: 'played' });
@@ -561,6 +566,7 @@ renderer.setAnimationLoop(() => {
         else if (phase === 'result') finishResult();
         playing = false; break;
       }
+      if (stallAt !== null) { stallMs += now - stallAt; stallAt = null; }
       setFrame(frame + 1);
       if (KIND === 'watch' && !unlockSent && frame * meta.frame_dt >= UNLOCK_S) {
         unlockSent = true; post({ type: 'unlock' });
