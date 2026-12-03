@@ -14,6 +14,7 @@
   #probes  { position: fixed; left: 14px; top: 34px; font-size: 15px; color: #66CCFF; }
   #undo { position: fixed; left: 14px; top: 60px; display: none; background: none; color: #888;
     border: 1px solid #444; border-radius: 3px; padding: 2px 8px; font: inherit; cursor: pointer; }
+  #hint { position: fixed; left: 50%; top: 64px; white-space: nowrap; transform: translateX(-50%); font-size: 17px; color: #fff; background: rgba(40,110,200,.92); padding: 9px 16px; border-radius: 6px; display: none; pointer-events: none; }
   #warn { position: fixed; left: 14px; top: 90px; font-size: 15px; color: #FF6B6B; display: none; }
   #go { position: fixed; right: 16px; top: 12px; width: 92px; height: 46px;
     border: 2px solid #3BE38B; border-radius: 3px; background: transparent;
@@ -41,6 +42,7 @@
 <div id="probes"></div>
 <button id="undo">undo finger</button>
 <div id="warn"></div>
+<div id="hint">Click and drag to rotate the view. Look at the object from another side before you press GO.</div>
 <button id="go" disabled>GO</button>
 <div id="fb"></div>
 <div id="griplabel">Grip: 50%</div>
@@ -85,6 +87,9 @@ const PAGE = q.get('page') || 'psiturk';
 const FEEDBACK = q.get('feedback') || 'none';
 const GRIP = Math.min(1, Math.max(0, parseFloat(q.get('grip') ?? '0.5')));
 const SHOW_GRIP = q.get('showgrip') === '1';
+const NEED_ROTATE = q.get('needrotate') === '1';
+const LIFT = q.get('lift');
+let rotated = !NEED_ROTATE, az0 = null;
 const CONTACT = q.get('terms') === 'contact';   // label the clicks "contact points" instead of "fingers"
 const TERM = CONTACT ? 'contact point' : 'finger', TERMS = CONTACT ? 'contact points' : 'fingers';
 const UNLOCK_S = parseFloat(q.get('unlock') ?? '4');   // watch: seconds of simulation before the answer unlocks
@@ -152,6 +157,13 @@ controls.enablePan = false;                       // rotate and zoom only; panni
 controls.minDistance = 0.35 * dist; controls.maxDistance = 1.8 * dist;
 controls.maxPolarAngle = Math.PI / 2 - 0.05;
 controls.update();
+controls.addEventListener('change', () => {
+  if (rotated || phase !== 'place') return;
+  const a = Math.atan2(camera.position.x - controls.target.x, camera.position.y - controls.target.y);
+  if (az0 === null) { az0 = a; return; }
+  let d = Math.abs(a - az0); if (d > Math.PI) d = 2 * Math.PI - d;
+  if (d > Math.PI / 4) { rotated = true; $('hint').style.display = 'none'; ui.go.disabled = !(picked.length > 0); }
+});
 
 const key = new THREE.DirectionalLight(cfg.key_light_color, cfg.key_light_intensity);
 key.position.set(0.5 + cfg.key_light_offset[0], 0.5 + cfg.key_light_offset[1], cfg.key_light_offset[2]);
@@ -274,7 +286,8 @@ function setPhase(p, msg) {
   phase = p;
   ui.status.textContent = msg;
   app.classList.toggle('placing', p === 'place');
-  ui.go.disabled = !(p === 'place' && picked.length > 0);
+  ui.go.disabled = !(p === 'place' && picked.length > 0 && rotated);
+  $('hint').style.display = (p === 'place' && !rotated) ? 'block' : 'none';
   ui.go.style.display = (p === 'place' || p === 'settle') ? '' : 'none';
   ui.undo.style.display = (p === 'place' && picked.length) ? 'block' : 'none';
   if (p !== 'place') ui.probes.textContent = '';
@@ -366,7 +379,7 @@ function updateMarkers() {
 
 function refreshProbes() {
   ui.probes.textContent = phase === 'place' ? `${CONTACT ? 'Contact points' : 'Fingers'}: ${picked.length} of ${cfg.max_probes}` : '';
-  ui.go.disabled = !(phase === 'place' && picked.length > 0);
+  ui.go.disabled = !(phase === 'place' && picked.length > 0 && rotated);
   ui.undo.style.display = (phase === 'place' && picked.length) ? 'block' : 'none';
 }
 
@@ -462,6 +475,7 @@ async function runChunked(t0, token) {
     if (state) body.state = state;
     else {
       body.probes = picked.map(p => p.ijk);
+      if (LIFT) body.lift_height = +LIFT;
       ATTEMPT += 1; window.lastOutcome = null;
       Object.assign(body, { mode: MODE, participant: PARTICIPANT, session: SESSION, attempt: ATTEMPT,
         trial: TRIAL, page: PAGE, clicks: picked.map(p => p.point),

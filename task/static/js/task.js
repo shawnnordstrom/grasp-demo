@@ -291,10 +291,12 @@ var GraspScreen = function(opts, onDone) {
     function mount() {
         next.prop("disabled", true);
         setPrompt("Watch the object settle&hellip;");
-        loadFrame(frame, viewerURL({ kind: "grasp", run: opts.run, trial: opts.trialId, page: PAGE_ID,
-                                     floor: floorOf(opts.run),
-                                     feedback: opts.practice ? "simple" : (Q.get("feedback") === "1" ? "full" : "none"),
-                                     attempt0: tries }),
+        var vp = { kind: "grasp", run: opts.run, trial: opts.trialId, page: PAGE_ID,
+                   floor: floorOf(opts.run),
+                   feedback: opts.practice ? "simple" : (Q.get("feedback") === "1" ? "full" : "none"),
+                   attempt0: tries };
+        if (opts.practice) { vp.needrotate = "1"; vp.lift = "0.45"; }
+        loadFrame(frame, viewerURL(vp),
             function(m) {
                 switch (m.type) {
                 case "ready_to_place": setPrompt("Click the object to place your " + (CONTACT_TERMS ? "contact points" : "fingers")
@@ -319,7 +321,11 @@ var GraspScreen = function(opts, onDone) {
                     tries += 1; last = m;
                     next.prop("disabled", false);
                     if (opts.practice) {
-                        setPrompt("Press Next to continue, or <a href='#' id='again'>try again</a>.");
+                        var lifted = !!(m.outcome && m.outcome.held && m.outcome.carried && m.in_target !== false);
+                        next.prop("disabled", !lifted);
+                        setPrompt(lifted ? "Press Next to continue, or <a href='#' id='again'>try again</a>."
+                                         : "You need to lift the object and move it to the green rectangle once before you can continue. <a href='#' id='again'>Try again</a>."
+                                           + "<br>Each contact point presses into the object, toward its middle. The object is held by being squeezed between the contact points.");
                         $("#again").click(function(e) { e.preventDefault(); mount(); });
                     } else {
                         setPrompt(opts.after || "Press Next to continue.");
